@@ -80,29 +80,11 @@ def _get_joshpy_version() -> str:
 
 
 def _get_git_hash() -> str | None:
-    """Get current git HEAD hash, or None if not in a git repo."""
-    import subprocess
+    """The current folder's commit. A bottle's job only knows the rendered copies of
+    its files, so the model's own repository can't be found from here."""
+    from joshpy.git import describe
 
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        head = result.stdout.strip()
-        if not head or result.returncode != 0:
-            return None
-        dirty_result = subprocess.run(
-            ["git", "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        dirty = dirty_result.stdout.strip()
-        return f"{head[:12]}+dirty" if dirty else head[:12]
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
+    return describe()
 
 
 def _build_run_sh(

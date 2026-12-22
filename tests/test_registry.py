@@ -1995,25 +1995,54 @@ class TestCheckConsistency(unittest.TestCase):
 
 @unittest.skipIf(not HAS_DUCKDB, "duckdb not installed")
 class TestGitHash(unittest.TestCase):
-    """Tests for git hash capture in session metadata."""
+    """Session metadata records the commit of the model's own repository."""
 
-    def test_git_hash_in_session_metadata(self):
+    def _session_git_hash(self, **config_kwargs):
+        import json
+
         from joshpy.registry import RunRegistry
 
         registry = RunRegistry(":memory:")
-        config = _make_config()
-        session_id = registry.create_session(config=config)
-        session = registry.get_session(session_id)
-        # We're in a git repo, so git_hash should be present
-        import json
-        metadata = json.loads(session.metadata) if isinstance(session.metadata, str) else session.metadata
-        self.assertIn("git_hash", metadata)
-        git_hash = metadata["git_hash"]
-        # Should be 12 hex chars, optionally with +dirty
-        base = git_hash.replace("+dirty", "")
-        self.assertEqual(len(base), 12)
-        self.assertTrue(all(c in "0123456789abcdef" for c in base))
-        registry.close()
+        try:
+            session_id = registry.create_session(config=_make_config(**config_kwargs))
+            metadata = registry.get_session(session_id).metadata
+            if isinstance(metadata, str):
+                metadata = json.loads(metadata)
+            return metadata.get("git_hash")
+        finally:
+            registry.close()
+
+    def test_commit_of_model_repository(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            (repo / "model.josh").write_text("start simulation TestSim\nend simulation\n")
+            subprocess.run(["git", "-C", str(repo), "add", "model.josh"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                 "commit", "-q", "-m", "model"],
+                check=True,
+            )
+            head = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+
+            (repo / "notes.txt").write_text("unrelated, uncommitted")
+            self.assertEqual(self._session_git_hash(source_path=repo / "model.josh"), head[:12])
+
+            (repo / "model.josh").write_text("start simulation TestSim\n  # edited\nend simulation\n")
+            self.assertEqual(
+                self._session_git_hash(source_path=repo / "model.josh"), head[:12] + "+dirty"
+            )
+
+    def test_none_outside_a_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "model.josh"
+            model.write_text("start simulation TestSim\nend simulation\n")
+            self.assertIsNone(self._session_git_hash(source_path=model))
 
 
 class TestGetFileMappings(unittest.TestCase):
