@@ -94,6 +94,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build]
 exclude = ["tests/"]
 
+[tool.hatch.build.targets.sdist]
+# The package and what PyPI shows; docs, examples and the dev environment stay in the repository.
+include = ["joshpy/", "README.md", "LICENSE"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
