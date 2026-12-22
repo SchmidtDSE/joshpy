@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -48,6 +47,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from joshpy.git import describe
 from joshpy.schema import CELL_DATA_CURRENT_VIEW_SQL, SCHEMA_SQL
 
 try:
@@ -319,28 +319,12 @@ def open_s3_registries(
         conn.close()
 
 
-def _get_git_hash() -> str | None:
-    """Get current git HEAD hash, or None if not in a git repo."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        head = result.stdout.strip()
-        if not head or result.returncode != 0:
-            return None
-        dirty_result = subprocess.run(
-            ["git", "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        dirty = dirty_result.stdout.strip()
-        return f"{head[:12]}+dirty" if dirty else head[:12]
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
+def _config_files(config: Any) -> list[Path]:
+    """The files a JobConfig was written from: model, config template and imports."""
+    names = ("source_path", "source_template_path", "template_path", "config_path")
+    files = [getattr(config, name, None) for name in names]
+    files.extend(getattr(config, "import_files", None) or [])
+    return [Path(f) for f in files if f is not None]
 
 
 # Sparsity warning thresholds (configurable module globals)
@@ -2096,7 +2080,7 @@ class RunRegistry:
 
         # Auto-compute metadata from config
         metadata = {"job_config": config.to_dict()}
-        git_hash = _get_git_hash()
+        git_hash = describe(_config_files(config))
         if git_hash:
             metadata["git_hash"] = git_hash
         metadata_json = json.dumps(metadata)
