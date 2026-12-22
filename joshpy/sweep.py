@@ -282,11 +282,13 @@ def _list_existing_replicates_minio(
     via DuckDB's ``glob()``, then extracts the integer replicate index from
     each filename.
 
+    Placeholders other than ``{replicate}`` that ``known_vars`` doesn't fill
+    (e.g. ``{step}``, ``{variable}``) match anything, both in the glob and when
+    reading the index out of each file name.
+
     Returns an empty set if:
     - the template has no ``{replicate}`` placeholder (single-file output);
-    - the template contains unresolved placeholders beyond ``{replicate}`` and
-      ``{timestamp}`` (e.g. ``{step}``, ``{variable}`` — multi-file patterns
-      aren't handled by the MVP);
+    - the template contains ``{timestamp}`` (each dispatch writes elsewhere);
     - listing fails for any reason (treated as "nothing prior").
 
     Args:

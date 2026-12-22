@@ -751,11 +751,18 @@ class InspectExportsConfig:
         script: Path to Josh script file.
         simulation: Name of simulation to inspect.
         json_output: Output in JSON format (default: True).
+        custom_tags: Tags to fill in before the paths are parsed
+            (``--custom-tag name=value``), as a run does. A tag can then supply the
+            scheme and host, e.g. ``{"prefix": "minio://bucket/runs"}`` for
+            ``exportFiles.patch = "{prefix}/rep_{replicate}.csv"``. Tags not given
+            stay in the paths as written. Needs a Josh build that includes
+            josh#536; with none given, no option is passed, so older builds work.
     """
 
     script: Path
     simulation: str
     json_output: bool = True
+    custom_tags: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -1686,12 +1693,22 @@ class JoshCLI:
         # --no-json is only added to request human-readable output instead.
         if not config.json_output:
             args.append("--no-json")
+        for name, value in config.custom_tags.items():
+            args.extend(["--custom-tag", f"{name}={value}"])
 
         result = self._execute(args, timeout=timeout, jfr=jfr)
 
         if not result.success:
+            hint = ""
+            stderr = result.stderr or ""
+            if config.custom_tags and "Unknown option" in stderr and "--custom-tag" in stderr:
+                hint = (
+                    " This Josh build's inspect-exports doesn't take --custom-tag;"
+                    " it needs a build that includes josh#536."
+                )
             raise RuntimeError(
                 f"inspect-exports failed (exit code {result.exit_code}): {result.stderr}"
+                f"{hint}"
             )
 
         # Parse JSON output

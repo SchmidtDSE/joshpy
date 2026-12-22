@@ -1134,6 +1134,7 @@ class TestInspectExportsConfig(unittest.TestCase):
         self.assertEqual(config.script, Path("simulation.josh"))
         self.assertEqual(config.simulation, "Main")
         self.assertTrue(config.json_output)
+        self.assertEqual(config.custom_tags, {})
 
     def test_frozen(self):
         """Config should be immutable."""
@@ -1369,6 +1370,66 @@ class TestInspectExports(unittest.TestCase):
 
         self.assertIn("inspect-exports failed", str(context.exception))
         self.assertIn("exit code 1", str(context.exception))
+
+    @patch("subprocess.run")
+    def test_inspect_exports_passes_custom_tags(self, mock_run):
+        """Each custom tag becomes one --custom-tag name=value pair."""
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout='{"simulation": "Main", "exportFiles": {}, "debugFiles": {}}',
+            stderr="",
+        )
+
+        cli = JoshCLI(josh_jar=self.JAR_MODE)
+        config = InspectExportsConfig(
+            script=Path("/path/to/simulation.josh"),
+            simulation="Main",
+            custom_tags={"prefix": "minio://bucket/runs", "site": "JOTR016"},
+        )
+
+        cli.inspect_exports(config)
+
+        cmd = mock_run.call_args[0][0]
+        pairs = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--custom-tag"]
+        self.assertEqual(pairs, ["prefix=minio://bucket/runs", "site=JOTR016"])
+
+    @patch("subprocess.run")
+    def test_inspect_exports_no_custom_tag_option_without_tags(self, mock_run):
+        """With no tags, no --custom-tag is passed, so older Josh builds still work."""
+        mock_run.return_value = MagicMock(
+            returncode=0,
+            stdout='{"simulation": "Main", "exportFiles": {}, "debugFiles": {}}',
+            stderr="",
+        )
+
+        cli = JoshCLI(josh_jar=self.JAR_MODE)
+        cli.inspect_exports(
+            InspectExportsConfig(script=Path("/path/to/simulation.josh"), simulation="Main")
+        )
+
+        self.assertNotIn("--custom-tag", mock_run.call_args[0][0])
+
+    @patch("subprocess.run")
+    def test_inspect_exports_names_old_build_when_tags_rejected(self, mock_run):
+        """A build without josh#536 rejects --custom-tag; the error says so."""
+        mock_run.return_value = MagicMock(
+            returncode=2,
+            stdout="",
+            stderr="Unknown options: '--custom-tag', 'prefix=file:///tmp/out'\nUsage: ...",
+        )
+
+        cli = JoshCLI(josh_jar=self.JAR_MODE)
+        config = InspectExportsConfig(
+            script=Path("/path/to/simulation.josh"),
+            simulation="Main",
+            custom_tags={"prefix": "file:///tmp/out"},
+        )
+
+        with self.assertRaises(RuntimeError) as context:
+            cli.inspect_exports(config)
+
+        self.assertIn("exit code 2", str(context.exception))
+        self.assertIn("josh#536", str(context.exception))
 
     @patch("subprocess.run")
     def test_inspect_exports_handles_all_exports_none(self, mock_run):
