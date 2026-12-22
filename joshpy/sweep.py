@@ -135,6 +135,15 @@ class ResultLoadError(Exception):
         )
 
 
+class OutputListingError(RuntimeError):
+    """Raised when a run's existing outputs can't be listed and the caller needs them.
+
+    The ``pool`` and ``skip`` collision policies decide what to launch from what's
+    already there. If the listing fails, treating it as "nothing there" would launch
+    every replicate again, so they stop with this error instead.
+    """
+
+
 class SweepCollisionError(Exception):
     """Raised when a batch-remote sweep would silently overwrite prior MinIO outputs.
 
@@ -274,6 +283,7 @@ def _list_existing_replicates_minio(
     known_vars: dict[str, Any],
     *,
     quiet: bool = False,
+    strict: bool = False,
 ) -> set[int]:
     """List existing MinIO/S3 objects and extract replicate indices from filenames.
 
@@ -289,7 +299,8 @@ def _list_existing_replicates_minio(
     Returns an empty set if:
     - the template has no ``{replicate}`` placeholder (single-file output);
     - the template contains ``{timestamp}`` (each dispatch writes elsewhere);
-    - listing fails for any reason (treated as "nothing prior").
+    - listing fails for any reason (treated as "nothing prior"), unless
+      ``strict``.
 
     Args:
         cli: JoshCLI (needed by ``_configure_minio_access``).
@@ -298,13 +309,17 @@ def _list_existing_replicates_minio(
         known_vars: Resolved template variables (``run_hash``, ``label``,
             custom tags, simulation parameters). ``{replicate}`` stays literal.
         quiet: Suppress progress/warning output.
+        strict: Raise :class:`OutputListingError` when listing fails, rather than
+            returning an empty set.
 
     Returns:
         Set of replicate indices found on MinIO.
     """
     try:
         resolved = export_info.path.format_map(_PartialFormat(known_vars))
-    except (IndexError, ValueError):
+    except (IndexError, ValueError) as e:
+        if strict:
+            raise OutputListingError(f"can't fill in {export_info.path!r}: {e}") from e
         return set()
 
     if "{replicate}" not in resolved:
@@ -326,6 +341,8 @@ def _list_existing_replicates_minio(
             download=False, output_dir=None, minio_bucket=None, quiet=quiet,
         )
     except Exception as e:
+        if strict:
+            raise OutputListingError(f"MinIO access not configured: {e}") from e
         if not quiet:
             print(f"  [POLICY] MinIO access not configured: {e}")
         return set()
@@ -344,6 +361,8 @@ def _list_existing_replicates_minio(
             "SELECT file FROM glob(?)", [glob_pattern]
         ).fetchall()
     except Exception as e:
+        if strict:
+            raise OutputListingError(f"listing {glob_pattern} failed: {e}") from e
         if not quiet:
             print(f"  [POLICY] glob() failed ({e}); treating as no prior outputs.")
         return set()
@@ -402,18 +421,21 @@ def _list_existing_replicates_local(
     known_vars: dict[str, Any],
     *,
     quiet: bool = False,
+    strict: bool = False,
 ) -> set[int]:
     """List existing local-filesystem outputs and extract replicate indices.
 
     The local-path counterpart to :func:`_list_existing_replicates_minio`.
     Returns an empty set under the same conditions (no ``{replicate}``,
-    ``{timestamp}`` isolation, or a listing error).
+    ``{timestamp}`` isolation, or a listing error unless ``strict``).
     """
     import glob as _glob
 
     try:
         resolved = export_info.path.format_map(_PartialFormat(known_vars))
-    except (IndexError, ValueError):
+    except (IndexError, ValueError) as e:
+        if strict:
+            raise OutputListingError(f"can't fill in {export_info.path!r}: {e}") from e
         return set()
 
     if "{replicate}" not in resolved or "{timestamp}" in resolved:
@@ -423,6 +445,8 @@ def _list_existing_replicates_local(
     try:
         names = _glob.glob(glob_resolved)
     except Exception as e:
+        if strict:
+            raise OutputListingError(f"listing {glob_resolved} failed: {e}") from e
         if not quiet:
             print(f"  [POLICY] local glob failed ({e}); treating as no prior outputs.")
         return set()
@@ -437,6 +461,7 @@ def list_output_replicates(
     known_vars: dict[str, Any],
     *,
     quiet: bool = False,
+    strict: bool = False,
 ) -> set[int]:
     """Storage-agnostic listing of replicate indices present in a run's outputs.
 
@@ -444,14 +469,17 @@ def list_output_replicates(
     protocol. Returns the set of replicate indices found, or an empty set when
     the layout can't be enumerated (single-file output, ``{timestamp}``
     isolation, or a listing error) — callers treat empty as "fall back to the
-    requested replicate range".
+    requested replicate range". With ``strict``, a listing error raises
+    :class:`OutputListingError` instead.
     """
     protocol = getattr(export_info, "protocol", "") or ""
     if protocol == "minio":
         return _list_existing_replicates_minio(
-            cli, registry, export_info, known_vars, quiet=quiet
+            cli, registry, export_info, known_vars, quiet=quiet, strict=strict
         )
-    return _list_existing_replicates_local(export_info, known_vars, quiet=quiet)
+    return _list_existing_replicates_local(
+        export_info, known_vars, quiet=quiet, strict=strict
+    )
 
 
 @dataclass
@@ -592,8 +620,12 @@ def resolve_collision_action(
     yields a new hash that simply dispatches as a fresh run).
 
     Returns ``(action, patch_info)``. ``action`` is None when the policy can't be
-    evaluated (no registry, no source_path, no patch export, or a listing error),
-    which callers treat as "dispatch in full".
+    evaluated (no registry, no source_path, no patch export, or, under ``fail``,
+    a listing error), which callers treat as "dispatch in full".
+
+    Raises:
+        OutputListingError: Under ``pool`` or ``skip``, if the existing outputs
+            can't be listed. Launching in full would redo what's already there.
     """
     if registry is None or job.source_path is None:
         return None, None
@@ -628,9 +660,17 @@ def resolve_collision_action(
                 **({"label": job.label} if getattr(job, "label", None) else {}),
             },
             quiet=quiet,
+            strict=collision_policy in ("pool", "skip"),
         )
         action = _apply_collision_policy(collision_policy, existing, job.replicates)
         return action, patch_info
+    except OutputListingError as e:
+        raise OutputListingError(
+            f"Could not list the existing outputs of {job.run_hash}: "
+            f"{str(e).rstrip('.')}. "
+            f"collision_policy={collision_policy!r} decides what to launch from "
+            f"what's there, so nothing was launched rather than every replicate."
+        ) from e
     except Exception as e:
         if not quiet:
             print(

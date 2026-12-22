@@ -2402,6 +2402,33 @@ class TestListExistingReplicatesMinio(unittest.TestCase):
             )
         self.assertEqual(result, set())
 
+    def test_glob_failure_raises_when_strict(self):
+        from joshpy.sweep import OutputListingError, _list_existing_replicates_minio
+
+        info = self._export_info("/prefix/output_{replicate}.csv")
+        mock_registry = MagicMock()
+        mock_registry.conn.execute.side_effect = RuntimeError("S3 credentials missing")
+        with patch(
+            "joshpy.sweep._configure_minio_access", return_value=("bucket", None),
+        ):
+            with self.assertRaises(OutputListingError) as ctx:
+                _list_existing_replicates_minio(
+                    MagicMock(), mock_registry, info, {}, quiet=True, strict=True,
+                )
+        self.assertIn("S3 credentials missing", str(ctx.exception))
+
+    def test_layouts_that_cannot_be_counted_stay_empty_when_strict(self):
+        """No {replicate} or a {timestamp} isn't a failure: still an empty set."""
+        from joshpy.sweep import _list_existing_replicates_minio
+
+        for path in ("/prefix/single_output.csv", "/prefix/{timestamp}/out_{replicate}.csv"):
+            with self.subTest(path=path):
+                result = _list_existing_replicates_minio(
+                    MagicMock(), MagicMock(), self._export_info(path), {},
+                    quiet=True, strict=True,
+                )
+                self.assertEqual(result, set())
+
     def test_ignores_non_matching_names(self):
         """Files not matching the prefix/suffix regex are ignored."""
         from joshpy.sweep import _list_existing_replicates_minio
@@ -2843,10 +2870,42 @@ class TestBadRunRedispatch(unittest.TestCase):
             cli = MagicMock()
             cli.inspect_exports.return_value = self._minio_exports()
 
-            resolve_collision_action(cli, job, reg, "skip")
+            with patch("joshpy.sweep.list_output_replicates", return_value=set()):
+                resolve_collision_action(cli, job, reg, "skip")
 
             reg.reset_run.assert_not_called()
             cli.inspect_exports.assert_called_once()
+
+    def _listing_fails(self, tmp, policy):
+        from joshpy.sweep import resolve_collision_action
+
+        job = self._job(tmp)
+        reg = MagicMock()
+        reg.get_config_by_hash.return_value.effective_status = "active"
+        cli = MagicMock()
+        cli.inspect_exports.return_value = self._minio_exports()
+        with patch(
+            "joshpy.sweep._configure_minio_access",
+            side_effect=RuntimeError("MINIO_ENDPOINT is not set"),
+        ):
+            return resolve_collision_action(cli, job, reg, policy, quiet=True)
+
+    def test_pool_and_skip_stop_when_listing_fails(self):
+        """A failed listing must not read as "nothing there" and relaunch everything."""
+        from joshpy.sweep import OutputListingError
+
+        for policy in ("pool", "skip"):
+            with self.subTest(policy=policy), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(OutputListingError) as ctx:
+                    self._listing_fails(tmp, policy)
+                self.assertIn("MINIO_ENDPOINT is not set", str(ctx.exception))
+                self.assertIn(policy, str(ctx.exception))
+
+    def test_fail_policy_still_dispatches_when_listing_fails(self):
+        """Under 'fail' listing is best effort, as before: dispatch in full."""
+        with tempfile.TemporaryDirectory() as tmp:
+            action, _ = self._listing_fails(tmp, "fail")
+        self.assertEqual(action.action, "dispatch")
 
     def test_check_export_path_safety_ignores_bad_prior(self):
         """A bad prior run is not a blocking conflict (it will be redone)."""
