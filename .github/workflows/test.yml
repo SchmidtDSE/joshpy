@@ -65,6 +65,8 @@ jobs:
   # Publishing follows Josh: a push to main releases the version in pyproject.toml; a push to dev
   # publishes a pre-release of it (<version>.dev<run>), which pip installs only with --pre. Both wait
   # for approval in the `deploy` environment. A version already on PyPI is skipped without asking.
+  # Off until the repository variable PYPI_PUBLISH is "true": until then, pushes build and check the
+  # package but don't publish it.
   build-dist:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     needs: [unit-tests, integration-tests]
@@ -115,7 +117,7 @@ jobs:
 
   publish-pypi:
     needs: [build-dist]
-    if: needs.build-dist.outputs.publish == 'true'
+    if: needs.build-dist.outputs.publish == 'true' && vars.PYPI_PUBLISH == 'true'
     runs-on: ubuntu-latest
     environment:
       name: deploy

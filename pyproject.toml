@@ -5,14 +5,14 @@ authors = [
   { name="Nick Gondek", email="npg@berkeley.edu" },
   { name="A Samuel Pottinger", email="sam.pottinger@berkeley.edu" },
 ]
-description = "Tools for interacting with Josh simluations from Python."
+description = "Tools for interacting with Josh simulations from Python."
 readme = "README.md"
 requires-python = ">=3.10"
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
     "Topic :: Software Development :: Libraries",
@@ -26,11 +26,12 @@ dependencies = [
 joshpy = ["py.typed"]
 
 [project.urls]
-"Homepage" = "https://joshsim.org"
-"Documentation" = "https://joshsim.org/integration.html"
-"Source" = "https://github.com/SchmidtDSE/josh"
-"Issue Tracker" = "https://github.com/SchmidtDSE/josh/issues"
-"Changelog" = "https://github.com/SchmidtDSE/josh#version-history"
+"Homepage" = "https://schmidtdse.github.io/joshpy/"
+"Documentation" = "https://schmidtdse.github.io/joshpy/"
+"Source" = "https://github.com/SchmidtDSE/joshpy"
+"Issue Tracker" = "https://github.com/SchmidtDSE/joshpy/issues"
+"Changelog" = "https://github.com/SchmidtDSE/joshpy/releases"
+"Josh" = "https://joshsim.org"
 
 [project.optional-dependencies]
 # Tier 0: explicit alias for the base install (jar + cli + jfr + config_parser + debug +
